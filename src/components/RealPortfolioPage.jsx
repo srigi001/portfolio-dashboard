@@ -2164,6 +2164,103 @@ export default function RealPortfolioPage({ portfolio, updatePortfolio, user }) 
     };
   };
 
+  const getAssetPieOption = () => {
+    if (!realPortfolioData || !realPortfolioData.assets || realPortfolioData.assets.length === 0) return {};
+
+    const data = realPortfolioData.assets.map(asset => ({
+      name: asset.symbol,
+      value: asset.currentValue
+    }));
+
+    return {
+      title: {
+        text: 'Asset Distribution',
+        left: 'center',
+        top: 20,
+        textStyle: {
+          color: '#1e293b',
+          fontSize: 18,
+          fontWeight: 'bold'
+        }
+      },
+      tooltip: {
+        trigger: 'item',
+        backgroundColor: 'rgba(255, 255, 255, 0.95)',
+        borderWidth: 0,
+        padding: [10, 15],
+        textStyle: {
+          color: '#1e293b'
+        },
+        shadowBlur: 10,
+        shadowColor: 'rgba(0, 0, 0, 0.1)',
+        formatter: (params) => {
+          return `<div style="font-family: inherit;">
+            <div style="font-size: 12px; color: #64748b; margin-bottom: 4px;">Asset Breakdown</div>
+            <div style="font-weight: bold; font-size: 14px; margin-bottom: 4px;">${params.name}</div>
+            <div style="font-size: 16px; color: #3b82f6; font-weight: 600;">
+              ${formatCurrency(params.value)} <span style="font-size: 12px; font-weight: normal; color: #64748b; margin-left: 4px;">(${params.percent}%)</span>
+            </div>
+          </div>`;
+        }
+      },
+      legend: {
+        bottom: '5%',
+        left: 'center',
+        icon: 'circle',
+        itemGap: 20,
+        textStyle: {
+          color: '#64748b',
+          fontSize: 12
+        }
+      },
+      series: [
+        {
+          name: 'Asset',
+          type: 'pie',
+          radius: ['45%', '70%'],
+          center: ['50%', '45%'],
+          avoidLabelOverlap: false,
+          itemStyle: {
+            borderRadius: 12,
+            borderColor: '#fff',
+            borderWidth: 3
+          },
+          label: {
+            show: false,
+            position: 'center'
+          },
+          emphasis: {
+            label: {
+              show: true,
+              fontSize: '18',
+              fontWeight: 'bold',
+              formatter: '{b}'
+            },
+            itemStyle: {
+              shadowBlur: 20,
+              shadowOffsetX: 0,
+              shadowColor: 'rgba(0, 0, 0, 0.15)'
+            }
+          },
+          labelLine: {
+            show: false
+          },
+          data: data,
+          color: [
+            '#3b82f6', // blue-500
+            '#10b981', // emerald-500
+            '#f59e0b', // amber-500
+            '#6366f1', // indigo-500
+            '#8b5cf6', // violet-500
+            '#ec4899', // pink-500
+            '#06b6d4', // cyan-500
+            '#f97316'  // orange-500
+          ]
+        }
+      ]
+    };
+  };
+
   const getLoadingChartOption = () => {
     return {
       title: {
@@ -2801,6 +2898,18 @@ export default function RealPortfolioPage({ portfolio, updatePortfolio, user }) 
           </div>
         ) : (
           <div className="space-y-6">
+            {/* Asset Distribution Pie Chart */}
+            {realPortfolioData && realPortfolioData.assets && realPortfolioData.assets.length > 0 && (
+              <div className="bg-white p-2 rounded-xl shadow-sm border border-slate-200 overflow-hidden">
+                <div className="h-[400px]">
+                  <ReactECharts 
+                    option={getAssetPieOption()} 
+                    style={{ height: '100%', width: '100%' }}
+                  />
+                </div>
+              </div>
+            )}
+
             {/* Assets Table */}
             {realPortfolioData.assets.map((asset, index) => (
               <div key={index} className="bg-white rounded-lg shadow-md overflow-hidden">
