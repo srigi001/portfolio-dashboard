@@ -64,6 +64,7 @@ export default function MonthlyDepositsSection({ changes, setChanges }) {
           </tr>
         </thead>
         <tbody>
+          {changes.map((c, index) => (
             <tr key={c.id} className={index % 2 === 0 ? 'bg-white' : 'bg-gray-50'}>
               <td className="p-2 text-gray-900">{c.amount.toLocaleString()}</td>
               <td className="p-2 text-gray-900">{c.date}</td>

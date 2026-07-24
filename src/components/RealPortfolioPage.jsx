@@ -972,7 +972,7 @@ export default function RealPortfolioPage({ portfolio, updatePortfolio, user }) 
         .filter(item => item.sim);
       
       activeSimRecords.forEach(({ symbol, sim }) => {
-        const asset = realPortfolioData.assets.find(a => a.symbol === symbol);
+        const asset = realPortfolioData?.assets?.find(a => a.symbol === symbol);
         const category = getTaxCategory(asset?.portfolio || '');
         
         const m = sim.mean[i] || 0;
@@ -2614,21 +2614,21 @@ export default function RealPortfolioPage({ portfolio, updatePortfolio, user }) 
               <div className="absolute top-0 left-0 w-full h-1 bg-blue-500"></div>
               <div className="text-sm font-medium text-slate-500 mb-2">Total Value (USD | ILS)</div>
               <div className="text-2xl font-extrabold text-slate-900 tracking-tight group-hover:text-blue-600 transition-colors">
-                {formatCurrencyBoth(realPortfolioData.totalValue)}
+                {formatCurrencyBoth(realPortfolioData?.totalValue || 0)}
               </div>
             </div>
             <div className="bg-white border text-center border-slate-200 p-6 rounded-xl shadow-sm hover:shadow-md transition-shadow relative overflow-hidden group">
               <div className="absolute top-0 left-0 w-full h-1 bg-green-500"></div>
               <div className="text-sm font-medium text-slate-500 mb-2">Assets</div>
               <div className="text-3xl font-extrabold text-slate-900 tracking-tight group-hover:text-green-600 transition-colors">
-                {realPortfolioData.assets.length}
+                {realPortfolioData?.assets?.length || 0}
               </div>
             </div>
             <div className="bg-white border text-center border-slate-200 p-6 rounded-xl shadow-sm hover:shadow-md transition-shadow relative overflow-hidden group">
               <div className="absolute top-0 left-0 w-full h-1 bg-purple-500"></div>
               <div className="text-sm font-medium text-slate-500 mb-2">Last Sync</div>
               <div className="text-lg font-bold text-slate-700 mt-2">
-                {new Date(realPortfolioData.lastSync).toLocaleString()}
+                {realPortfolioData?.lastSync ? new Date(realPortfolioData.lastSync).toLocaleString() : 'N/A'}
               </div>
             </div>
           </div>
@@ -2643,7 +2643,7 @@ export default function RealPortfolioPage({ portfolio, updatePortfolio, user }) 
               <div className="mb-6 p-6 bg-slate-50 border border-slate-200 rounded-xl">
                 <h3 className="text-sm font-bold text-slate-700 mb-4 uppercase tracking-wider">Select Assets for Simulation</h3>
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
-                  {realPortfolioData.assets.map((asset, index) => (
+                  {realPortfolioData?.assets?.map((asset, index) => (
                     <label key={index} className="flex items-center space-x-3 p-3 bg-white border border-slate-200 rounded-lg cursor-pointer hover:border-blue-400 hover:shadow-sm transition-all group">
                       <input
                         type="checkbox"
@@ -2682,7 +2682,7 @@ export default function RealPortfolioPage({ portfolio, updatePortfolio, user }) 
                     {formatCurrency(Object.keys(selectedAssets)
                     .filter(symbol => selectedAssets[symbol])
                     .reduce((sum, symbol) => {
-                      const asset = realPortfolioData.assets.find(a => a.symbol === symbol);
+                      const asset = realPortfolioData?.assets?.find(a => a.symbol === symbol);
                       return sum + (asset?.currentValue || 0);
                     }, 0))}
                   </span>
@@ -2911,7 +2911,7 @@ export default function RealPortfolioPage({ portfolio, updatePortfolio, user }) 
             )}
 
             {/* Assets Table */}
-            {realPortfolioData.assets.map((asset, index) => (
+            {realPortfolioData?.assets?.map((asset, index) => (
               <div key={index} className="bg-white rounded-lg shadow-md overflow-hidden">
                 {/* Asset Header */}
                 <div className="p-4 border-b border-gray-200 bg-gray-50">
