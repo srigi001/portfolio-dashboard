@@ -121,9 +121,7 @@ export default function RealPortfolioPage({ user }) {
     const parsed = cached ? parseFloat(cached) : 0;
     return Number.isFinite(parsed) ? parsed : 0;
   });
-  const [viewMode, setViewMode] = useState(
-    () => localStorage.getItem(getUserKey('viewMode')) || 'asset'
-  );
+  const [viewMode, setViewMode] = useState('analytics');
   const [portfolioViewMode, setPortfolioViewMode] = useState(
     () => localStorage.getItem(getUserKey('portfolioViewMode')) || 'flat'
   );
@@ -992,92 +990,19 @@ export default function RealPortfolioPage({ user }) {
             </div>
           </div>
 
-          {/* Combined Simulation Section */}
-          <div className="mb-8">
-            <div className="bg-white border border-slate-200 rounded-xl shadow-sm p-8">
-              <h2 className="text-xl font-bold text-slate-800 mb-6">
-                Combined Portfolio Simulation
-              </h2>
-
-              <div className="mb-6 p-6 bg-slate-50 border border-slate-200 rounded-xl">
-                <h3 className="text-sm font-bold text-slate-700 mb-4 uppercase tracking-wider">
-                  Select Assets for Simulation
-                </h3>
-                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
-                  {realPortfolioData?.assets?.map((asset) => (
-                    <label
-                      key={asset.symbol}
-                      className="flex items-center space-x-3 p-3 bg-white border border-slate-200 rounded-lg cursor-pointer hover:border-blue-400 hover:shadow-sm transition-all group"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={selectedAssets[asset.symbol] || false}
-                        onChange={(e) => {
-                          updateSelectedAssets({
-                            ...selectedAssets,
-                            [asset.symbol]: e.target.checked,
-                          });
-                        }}
-                        className="w-4 h-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
-                      />
-                      <div className="flex flex-col text-sm">
-                        <span className="font-semibold text-slate-800 group-hover:text-blue-700 transition-colors">
-                          {asset.symbol}
-                        </span>
-                        <span className="text-xs text-slate-500">
-                          {formatCurrency(asset.currentValue)} • {cagrTypes[asset.symbol] || '5Y'}
-                        </span>
-                        {reSimulatingAssets.has(asset.symbol) && (
-                          <span className="text-xs text-blue-600 mt-1 font-medium">
-                            Simulating...
-                          </span>
-                        )}
-                      </div>
-                    </label>
-                  ))}
-                </div>
-              </div>
-
-              <div className="mb-6 flex justify-end">
-                <div className="text-sm font-medium text-slate-700 bg-slate-100 px-4 py-2 rounded-lg inline-flex items-center space-x-2 border border-slate-200">
-                  <span>Selected Value:</span>
-                  <span className="text-blue-700 font-bold text-lg">
-                    {formatCurrency(
-                      selectedSymbols.reduce((sum, symbol) => {
-                        const asset = realPortfolioData?.assets?.find(
-                          (a) => a.symbol === symbol
-                        );
-                        return sum + (asset?.currentValue || 0);
-                      }, 0)
-                    )}
-                  </span>
-                </div>
-              </div>
-
-              <div className="mt-6">
-                {isSimulatingAll ? (
-                  <ReactECharts option={LOADING_CHART_OPTION} style={{ height: '400px' }} />
-                ) : combinedSimulation ? (
-                  <ReactECharts option={combinedChartOption} style={{ height: '400px' }} />
-                ) : (
-                  <div className="h-96 flex items-center justify-center bg-gray-50 rounded-lg border-2 border-dashed border-gray-300">
-                    <div className="text-center">
-                      <h3 className="mt-2 text-sm font-medium text-gray-900">
-                        Select assets to view simulation
-                      </h3>
-                      <p className="mt-1 text-sm text-gray-500">
-                        Choose one or more assets from the checkboxes above
-                      </p>
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-
-          {/* View Mode Toggles */}
-          <div className="mt-8 mb-6 border-b border-slate-200">
+          {/* View Mode Toggles (underneath Portfolio Overview) */}
+          <div className="mt-4 mb-6 border-b border-slate-200">
             <nav className="-mb-px flex space-x-8" aria-label="Tabs">
+              <button
+                onClick={() => updateViewMode('analytics')}
+                className={`${
+                  viewMode === 'analytics'
+                    ? 'border-blue-500 text-blue-600'
+                    : 'border-transparent text-slate-500 hover:text-slate-700 hover:border-slate-300'
+                } whitespace-nowrap py-4 px-1 border-b-2 font-medium text-sm transition-colors`}
+              >
+                Analytics
+              </button>
               <button
                 onClick={() => updateViewMode('asset')}
                 className={`${
@@ -1098,31 +1023,104 @@ export default function RealPortfolioPage({ user }) {
               >
                 View by Portfolio
               </button>
-              <button
-                onClick={() => updateViewMode('analytics')}
-                className={`${
-                  viewMode === 'analytics'
-                    ? 'border-blue-500 text-blue-600'
-                    : 'border-transparent text-slate-500 hover:text-slate-700 hover:border-slate-300'
-                } whitespace-nowrap py-4 px-1 border-b-2 font-medium text-sm transition-colors`}
-              >
-                Analytics
-              </button>
             </nav>
           </div>
 
           {viewMode === 'analytics' ? (
-            <AnalyticsSection
-              assets={realPortfolioData?.assets || []}
-              priceHistory={priceHistory}
-              combinedSimulation={combinedSimulation}
-              allAssetSimulations={allAssetSimulations}
-              selectedSymbols={selectedSymbols}
-              ilsExchangeRate={ilsExchangeRate}
-              getUsdRate={getUsdRate}
-              formatCurrency={formatCurrency}
-              formatCurrencyBoth={formatCurrencyBoth}
-            />
+            <div className="space-y-8">
+              {/* Combined Simulation Section */}
+              <div className="bg-white border border-slate-200 rounded-xl shadow-sm p-8">
+                <h2 className="text-xl font-bold text-slate-800 mb-6">
+                  Combined Portfolio Simulation
+                </h2>
+
+                <div className="mb-6 p-6 bg-slate-50 border border-slate-200 rounded-xl">
+                  <h3 className="text-sm font-bold text-slate-700 mb-4 uppercase tracking-wider">
+                    Select Assets for Simulation
+                  </h3>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
+                    {realPortfolioData?.assets?.map((asset) => (
+                      <label
+                        key={asset.symbol}
+                        className="flex items-center space-x-3 p-3 bg-white border border-slate-200 rounded-lg cursor-pointer hover:border-blue-400 hover:shadow-sm transition-all group"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={selectedAssets[asset.symbol] || false}
+                          onChange={(e) => {
+                            updateSelectedAssets({
+                              ...selectedAssets,
+                              [asset.symbol]: e.target.checked,
+                            });
+                          }}
+                          className="w-4 h-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                        />
+                        <div className="flex flex-col text-sm">
+                          <span className="font-semibold text-slate-800 group-hover:text-blue-700 transition-colors">
+                            {asset.symbol}
+                          </span>
+                          <span className="text-xs text-slate-500">
+                            {formatCurrency(asset.currentValue)} • {cagrTypes[asset.symbol] || '5Y'}
+                          </span>
+                          {reSimulatingAssets.has(asset.symbol) && (
+                            <span className="text-xs text-blue-600 mt-1 font-medium">
+                              Simulating...
+                            </span>
+                          )}
+                        </div>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="mb-6 flex justify-end">
+                  <div className="text-sm font-medium text-slate-700 bg-slate-100 px-4 py-2 rounded-lg inline-flex items-center space-x-2 border border-slate-200">
+                    <span>Selected Value:</span>
+                    <span className="text-blue-700 font-bold text-lg">
+                      {formatCurrency(
+                        selectedSymbols.reduce((sum, symbol) => {
+                          const asset = realPortfolioData?.assets?.find(
+                            (a) => a.symbol === symbol
+                          );
+                          return sum + (asset?.currentValue || 0);
+                        }, 0)
+                      )}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="mt-6">
+                  {isSimulatingAll ? (
+                    <ReactECharts option={LOADING_CHART_OPTION} style={{ height: '400px' }} />
+                  ) : combinedSimulation ? (
+                    <ReactECharts option={combinedChartOption} style={{ height: '400px' }} />
+                  ) : (
+                    <div className="h-96 flex items-center justify-center bg-gray-50 rounded-lg border-2 border-dashed border-gray-300">
+                      <div className="text-center">
+                        <h3 className="mt-2 text-sm font-medium text-gray-900">
+                          Select assets to view simulation
+                        </h3>
+                        <p className="mt-1 text-sm text-gray-500">
+                          Choose one or more assets from the checkboxes above
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <AnalyticsSection
+                assets={realPortfolioData?.assets || []}
+                priceHistory={priceHistory}
+                combinedSimulation={combinedSimulation}
+                allAssetSimulations={allAssetSimulations}
+                selectedSymbols={selectedSymbols}
+                ilsExchangeRate={ilsExchangeRate}
+                getUsdRate={getUsdRate}
+                formatCurrency={formatCurrency}
+                formatCurrencyBoth={formatCurrencyBoth}
+              />
+            </div>
           ) : viewMode === 'portfolio' ? (
             <div className="space-y-6">
               <div className="bg-white p-2 rounded-xl shadow-sm border border-slate-200 overflow-hidden">
