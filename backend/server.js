@@ -12,7 +12,7 @@ const app = express();
 // Restrict CORS to allowed origins (configurable via ALLOWED_ORIGINS env var)
 const allowedOrigins = (
   process.env.ALLOWED_ORIGINS ||
-  'http://localhost:5173,http://localhost:4173,https://portfolio-prophet.netlify.app'
+  'http://localhost:5173,http://localhost:4173,https://tubular-seahorse-98b084.netlify.app,https://portfolio-prophet.netlify.app'
 )
   .split(',')
   .map((o) => o.trim())
