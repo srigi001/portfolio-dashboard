@@ -868,16 +868,7 @@ export default function RealPortfolioPage({ user }) {
   }
 
   return (
-    <div className="p-6">
-      <div className="mb-8">
-        <h1 className="text-3xl font-extrabold text-slate-900 tracking-tight mb-2">
-          Real Portfolio
-        </h1>
-        <p className="text-slate-500 text-base">
-          Sync your actual portfolio from Google Sheets and view real performance data.
-        </p>
-      </div>
-
+    <div>
       {/* Google Sheets Sync Section */}
       <div className="bg-white border border-slate-200 rounded-xl shadow-sm p-8 mb-8">
         <h2 className="text-lg font-semibold text-slate-800 mb-2">Google Sheets Sync</h2>
