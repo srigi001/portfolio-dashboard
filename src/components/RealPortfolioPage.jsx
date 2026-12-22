@@ -18,6 +18,7 @@ import {
   OneTimeDepositInput,
   MonthlyDepositInput,
 } from './real-portfolio/DepositInputs';
+import AnalyticsSection from './real-portfolio/AnalyticsSection';
 
 const GOOGLE_SHEETS_RANGE = 'Universal!G:N';
 
@@ -1097,10 +1098,32 @@ export default function RealPortfolioPage({ user }) {
               >
                 View by Portfolio
               </button>
+              <button
+                onClick={() => updateViewMode('analytics')}
+                className={`${
+                  viewMode === 'analytics'
+                    ? 'border-blue-500 text-blue-600'
+                    : 'border-transparent text-slate-500 hover:text-slate-700 hover:border-slate-300'
+                } whitespace-nowrap py-4 px-1 border-b-2 font-medium text-sm transition-colors`}
+              >
+                Analytics
+              </button>
             </nav>
           </div>
 
-          {viewMode === 'portfolio' ? (
+          {viewMode === 'analytics' ? (
+            <AnalyticsSection
+              assets={realPortfolioData?.assets || []}
+              priceHistory={priceHistory}
+              combinedSimulation={combinedSimulation}
+              allAssetSimulations={allAssetSimulations}
+              selectedSymbols={selectedSymbols}
+              ilsExchangeRate={ilsExchangeRate}
+              getUsdRate={getUsdRate}
+              formatCurrency={formatCurrency}
+              formatCurrencyBoth={formatCurrencyBoth}
+            />
+          ) : viewMode === 'portfolio' ? (
             <div className="space-y-6">
               <div className="bg-white p-2 rounded-xl shadow-sm border border-slate-200 overflow-hidden">
                 <div className="h-[400px]">
