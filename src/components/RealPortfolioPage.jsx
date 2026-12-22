@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import ReactECharts from 'echarts-for-react';
 import { fetchPortfolioData } from '../utils/googleSheets';
-import { fetchAssetData, fetch10YPriceHistoryWithDates } from '../utils/calcMetrics';
+import { fetchBatchAssetHistory, computeMetricsFromHistory } from '../utils/calcMetrics';
 import { supabase } from '../utils/supabaseClient';
 import { BACKEND_API_BASE, OWNER_EMAIL } from '../utils/config';
 import {
@@ -338,30 +338,49 @@ export default function RealPortfolioPage({ user }) {
   const simulateAllAssets = useCallback(
     async (assets) => {
       setIsSimulatingAll(true);
-      const allSimulations = {};
+      let allSimulations = {};
 
-      for (const asset of assets) {
-        try {
-          const payload = buildAssetSimulationPayload({
-            asset,
-            cagrType: cagrTypes[asset.symbol] || '5Y',
-            monthlyDepositsList: monthlyDeposits[asset.symbol] || [],
-            oneTimeDeposit: oneTimeDeposits[asset.symbol] || null,
-          });
+      const items = assets.map((asset) => ({
+        key: asset.symbol,
+        payload: buildAssetSimulationPayload({
+          asset,
+          cagrType: cagrTypes[asset.symbol] || '5Y',
+          monthlyDepositsList: monthlyDeposits[asset.symbol] || [],
+          oneTimeDeposit: oneTimeDeposits[asset.symbol] || null,
+        }),
+      }));
 
-          const response = await fetch(`${BACKEND_API_BASE}/api/simulate`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload),
-          });
+      let batchSucceeded = false;
+      try {
+        const res = await fetch(`${BACKEND_API_BASE}/api/simulate/batch`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ items }),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          allSimulations = data.results || {};
+          batchSucceeded = true;
+        }
+      } catch (err) {
+        console.warn('Batch simulation unavailable, falling back to single requests:', err);
+      }
 
-          if (!response.ok) {
-            throw new Error(`HTTP ${response.status} ${response.statusText}`);
+      if (!batchSucceeded) {
+        for (const item of items) {
+          try {
+            const response = await fetch(`${BACKEND_API_BASE}/api/simulate`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(item.payload),
+            });
+            if (!response.ok) {
+              throw new Error(`HTTP ${response.status} ${response.statusText}`);
+            }
+            allSimulations[item.key] = await response.json();
+          } catch (error) {
+            console.warn(`Simulation error for ${item.key}:`, error);
           }
-
-          allSimulations[asset.symbol] = await response.json();
-        } catch (error) {
-          console.warn(`Simulation error for ${asset.symbol}:`, error);
         }
       }
 
@@ -452,50 +471,41 @@ export default function RealPortfolioPage({ user }) {
         customRates
       );
 
-      const assetsWithData = [];
-      const newPriceHistory = {};
+      setSyncStatus(`🔄 Fetching market data for ${assets.length} assets...`);
+      const { historyBySymbol, errorsBySymbol } = await fetchBatchAssetHistory(
+        assets.map((a) => a.symbol)
+      );
 
-      for (const asset of assets) {
-        let assetData = null;
-        let lastError = null;
-
-        for (let attempt = 1; attempt <= 3; attempt++) {
+      const assetsWithData = assets.map((asset) => {
+        const points = historyBySymbol[asset.symbol];
+        if (points && points.length > 0) {
           try {
-            assetData = await fetchAssetData(asset.symbol);
-            newPriceHistory[asset.symbol] = await fetch10YPriceHistoryWithDates(
-              asset.symbol
-            );
-            break;
-          } catch (e) {
-            lastError = e;
-            assetData = null;
-            if (attempt < 3) {
-              await new Promise((r) => setTimeout(r, 1000));
-            }
+            const metrics = computeMetricsFromHistory(asset.symbol, points);
+            return {
+              ...asset,
+              cagr5Y: metrics.cagr5Y,
+              cagr10Y: metrics.cagr10Y,
+              cagrBlended: metrics.cagrBlended,
+              volatility5Y: metrics.volatility5Y,
+              volatility10Y: metrics.volatility10Y,
+              volatilityBlended: metrics.volatilityBlended,
+              currentPrice: metrics.currentPrice,
+            };
+          } catch (err) {
+            return {
+              ...asset,
+              priceError: err?.message || 'Invalid price data',
+            };
           }
         }
+        return {
+          ...asset,
+          priceError: errorsBySymbol[asset.symbol] || 'API Timeout or Invalid Ticker',
+        };
+      });
 
-        if (assetData) {
-          assetsWithData.push({
-            ...asset,
-            cagr5Y: assetData.cagr5Y,
-            cagr10Y: assetData.cagr10Y,
-            cagrBlended: assetData.cagrBlended,
-            volatility5Y: assetData.volatility5Y,
-            volatility10Y: assetData.volatility10Y,
-            volatilityBlended: assetData.volatilityBlended,
-            currentPrice: assetData.currentPrice,
-          });
-        } else {
-          assetsWithData.push({
-            ...asset,
-            priceError: lastError?.message || 'API Timeout or Invalid Ticker',
-          });
-        }
-      }
-
-      setPriceHistory(newPriceHistory);
-      saveToLocalStorage('priceHistory', newPriceHistory);
+      setPriceHistory(historyBySymbol);
+      saveToLocalStorage('priceHistory', historyBySymbol);
 
       const assetsWithValues = assetsWithData.map((asset) => {
         const totalInvested =

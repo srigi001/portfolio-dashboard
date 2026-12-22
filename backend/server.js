@@ -3,7 +3,8 @@
 import express from 'express';
 import cors from 'cors';
 import rateLimit from 'express-rate-limit';
-import { google } from 'googleapis';
+import { sheets as createSheetsClient } from '@googleapis/sheets';
+import { GoogleAuth } from 'google-auth-library';
 import { createClient } from '@supabase/supabase-js';
 import { runMonteCarloSimulation } from './simulationEngine.js';
 
@@ -99,21 +100,21 @@ let sheets = null;
 
 try {
   if (process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL && process.env.GOOGLE_PRIVATE_KEY) {
-    const auth = new google.auth.GoogleAuth({
+    const auth = new GoogleAuth({
       credentials: {
         client_email: process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL,
         private_key: process.env.GOOGLE_PRIVATE_KEY.replace(/\\n/g, '\n'),
       },
       scopes: ['https://www.googleapis.com/auth/spreadsheets.readonly'],
     });
-    sheets = google.sheets({ version: 'v4', auth });
+    sheets = createSheetsClient({ version: 'v4', auth });
     console.log('Google Sheets API initialized with environment variables');
   } else {
-    const auth = new google.auth.GoogleAuth({
+    const auth = new GoogleAuth({
       keyFile: './google-credentials.json',
       scopes: ['https://www.googleapis.com/auth/spreadsheets.readonly'],
     });
-    sheets = google.sheets({ version: 'v4', auth });
+    sheets = createSheetsClient({ version: 'v4', auth });
     console.log('Google Sheets API initialized with key file');
   }
 } catch (error) {
@@ -166,7 +167,7 @@ app.post('/api/google-sheets', sheetsLimiter, requireSheetsAuth, async (req, res
   }
 });
 
-// Monte Carlo simulation endpoint
+// Single Monte Carlo simulation endpoint
 app.post('/api/simulate', simulateLimiter, (req, res) => {
   try {
     const result = runMonteCarloSimulation(req.body);
@@ -180,6 +181,33 @@ app.post('/api/simulate', simulateLimiter, (req, res) => {
       error: statusCode < 500 ? error.message : 'Simulation error',
     });
   }
+});
+
+// Batch Monte Carlo simulation endpoint (1 HTTP round-trip for all assets)
+const MAX_BATCH_SIMULATIONS = 50;
+app.post('/api/simulate/batch', simulateLimiter, (req, res) => {
+  const { items } = req.body || {};
+  if (!Array.isArray(items) || items.length === 0) {
+    return res.status(400).json({ error: 'items must be a non-empty array' });
+  }
+  if (items.length > MAX_BATCH_SIMULATIONS) {
+    return res.status(400).json({ error: `Maximum ${MAX_BATCH_SIMULATIONS} simulations per batch` });
+  }
+
+  const results = {};
+  const errors = {};
+
+  for (const item of items) {
+    const key = typeof item?.key === 'string' && item.key.trim() ? item.key.trim() : null;
+    if (!key) continue;
+    try {
+      results[key] = runMonteCarloSimulation(item.payload);
+    } catch (error) {
+      errors[key] = error.statusCode && error.statusCode < 500 ? error.message : 'Simulation error';
+    }
+  }
+
+  return res.json({ results, errors });
 });
 
 const port = process.env.PORT || 3001;

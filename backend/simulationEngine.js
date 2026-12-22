@@ -213,8 +213,8 @@ export function runMonteCarloSimulation(body, rng = Math.random) {
   const driftStep = (portfolioCagr - 0.5 * portfolioVol * portfolioVol) * dt;
   const diffusionScale = portfolioVol * Math.sqrt(dt);
 
-  // Store values transposed by month [month][cycle] for cache-friendly sorting
-  const monthBuckets = Array.from({ length: totalMonths + 1 }, () => new Float64Array(cycles));
+  // Store values transposed by month [month][cycle] in Float32Array (50% less RAM)
+  const monthBuckets = Array.from({ length: totalMonths + 1 }, () => new Float32Array(cycles));
 
   for (let i = 0; i < cycles; i++) {
     let balance = monthlyDepositsMap[0];
