@@ -1,15 +1,29 @@
-import React from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import AllocationsSection from './AllocationsSection';
 import OneTimeDepositsSection from './OneTimeDepositsSection';
 import MonthlyDepositsSection from './MonthlyDepositsSection';
 import SimulationSection from './SimulationSection';
 import { fetchAssetData } from '../utils/calcMetrics';
+import { BACKEND_API_BASE } from '../utils/config';
 
 export default function PortfolioPage({ portfolio, updatePortfolio }) {
-  // Centralized updater
-  const update = (patch) => updatePortfolio({ ...portfolio, ...patch });
+  const [isSimulating, setIsSimulating] = useState(false);
+  const [simulationError, setSimulationError] = useState('');
 
-  // Section update handlers
+  // Keep a ref to the latest portfolio so async simulation completion never overwrites concurrent edits
+  const latestPortfolioRef = useRef(portfolio);
+  useEffect(() => {
+    latestPortfolioRef.current = portfolio;
+  }, [portfolio]);
+
+  // Reset transient error/loading when switching portfolios
+  useEffect(() => {
+    setSimulationError('');
+    setIsSimulating(false);
+  }, [portfolio.id]);
+
+  const update = (patch) => updatePortfolio({ ...latestPortfolioRef.current, ...patch });
+
   const handleAllocationsUpdate = (allocations) => {
     update({ allocations, simulationResult: null });
   };
@@ -19,19 +33,24 @@ export default function PortfolioPage({ portfolio, updatePortfolio }) {
   const handleMonthlyChangesUpdate = (monthlyChanges) => {
     update({ monthlyChanges, simulationResult: null });
   };
-
-  // Toggle "Is Pension"
   const handlePensionToggle = () => {
-    update({ isPension: !portfolio.isPension });
+    update({ isPension: !latestPortfolioRef.current.isPension });
   };
 
-  // Run simulation (propagates loading state)
   const runSimulation = async () => {
-    console.log('🚀 Starting simulation...');
-    update({ isSimulating: true });
+    const current = latestPortfolioRef.current;
+    if (!current.allocations || current.allocations.length === 0) {
+      setSimulationError('Please add at least one asset allocation before running a simulation.');
+      return;
+    }
+
+    const requestPortfolioId = current.id;
+    setIsSimulating(true);
+    setSimulationError('');
+
     try {
       const payload = {
-        allocations: portfolio.allocations.map((a) => ({
+        allocations: current.allocations.map((a) => ({
           allocation: a.allocation,
           cagr:
             a.cagrType === '10Y'
@@ -46,44 +65,38 @@ export default function PortfolioPage({ portfolio, updatePortfolio }) {
               ? a.volatilityBlended
               : a.volatility5Y,
         })),
-        oneTimeDeposits: portfolio.oneTimeDeposits,
-        monthlyChanges: portfolio.monthlyChanges,
+        oneTimeDeposits: current.oneTimeDeposits || [],
+        monthlyChanges: current.monthlyChanges || [],
       };
 
-      console.log('📊 Simulation payload:', payload);
-      console.log('📊 Allocations being sent:', payload.allocations);
-      console.log('📊 One-time deposits:', payload.oneTimeDeposits);
-      console.log('📊 Monthly changes:', payload.monthlyChanges);
-
-      const res = await fetch(
-        'https://investment-dashboard-backend-gm79.onrender.com/api/simulate',
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        }
-      );
-      
-      console.log('📡 Simulation response status:', res.status);
-      
-      if (!res.ok) {
-        const err = await res.json();
-        console.error('❌ Simulation API error:', err);
-        throw new Error(err.error || 'Simulation failed');
-      }
-      
-      const result = await res.json();
-      console.log('✅ Simulation result received:', result);
-      console.log('📊 Result percentiles:', {
-        '10th': result.percentiles?.['10']?.length || 0,
-        '50th': result.percentiles?.['50']?.length || 0,
-        '90th': result.percentiles?.['90']?.length || 0
+      const res = await fetch(`${BACKEND_API_BASE}/api/simulate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
       });
-      
-      update({ simulationResult: result, isSimulating: false });
+
+      if (!res.ok) {
+        let message = `Simulation failed (HTTP ${res.status})`;
+        try {
+          const err = await res.json();
+          if (err?.error) message = err.error;
+        } catch {
+          // Ignore non-JSON error body
+        }
+        throw new Error(message);
+      }
+
+      const result = await res.json();
+
+      // Only apply result if user is still viewing the same portfolio
+      if (latestPortfolioRef.current.id === requestPortfolioId) {
+        update({ simulationResult: result });
+      }
     } catch (e) {
-      console.error('❌ Simulation error:', e);
-      update({ isSimulating: false });
+      console.error('Simulation error:', e);
+      setSimulationError(e instanceof Error ? e.message : 'Simulation failed. Please try again.');
+    } finally {
+      setIsSimulating(false);
     }
   };
 
@@ -120,12 +133,10 @@ export default function PortfolioPage({ portfolio, updatePortfolio }) {
       />
 
       <SimulationSection
-        allocations={portfolio.allocations}
-        oneTimeDeposits={portfolio.oneTimeDeposits}
-        monthlyChanges={portfolio.monthlyChanges}
         existingResult={portfolio.simulationResult}
         isPension={portfolio.isPension}
-        loading={!!portfolio.isSimulating}
+        loading={isSimulating}
+        error={simulationError}
         onRun={runSimulation}
       />
     </div>

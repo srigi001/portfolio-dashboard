@@ -26,7 +26,7 @@ export default function Sidebar({
   onReorder,
   onLogout,
   showLogout,
-  user,
+  isOwner,
 }) {
   const [menuState, setMenuState] = useState({ id: null, x: 0, y: 0 });
   const menuRef = useRef(null);
@@ -83,8 +83,8 @@ export default function Sidebar({
         <h2 className="text-lg font-semibold">Summary</h2>
       </div>
 
-      {/* Only show Real Portfolio tab to the owner (srigi001@gmail.com) */}
-      {user?.email === 'srigi001@gmail.com' && (
+      {/* Only show Real Portfolio tab to the owner */}
+      {isOwner && (
         <div
           onClick={() => onSelect('real-portfolio')}
           className={`px-4 py-3 border-b border-gray-700 cursor-pointer hover:bg-gray-700 ${

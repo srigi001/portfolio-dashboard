@@ -1,48 +1,58 @@
-import { useState, useEffect } from 'react';
+import { useState, useCallback } from 'react';
 
 export function useLocalPortfolios() {
-  const [portfolios, setPortfolios] = useState([]);
-  const [loading, setLoading] = useState(true);
-
-  // On mount: load from localStorage and sort by `order`
-  useEffect(() => {
-    const stored = localStorage.getItem('portfolios');
-    if (stored) {
-      try {
+  const [portfolios, setPortfolios] = useState(() => {
+    try {
+      const stored = localStorage.getItem('portfolios');
+      if (stored) {
         const parsed = JSON.parse(stored);
-        const sorted = parsed.sort((a, b) => (a.order || 0) - (b.order || 0));
-        setPortfolios(sorted);
-      } catch (e) {
-        console.error('Failed to parse portfolios from localStorage', e);
+        return [...parsed].sort((a, b) => (a.order || 0) - (b.order || 0));
       }
+    } catch (e) {
+      console.error('Failed to parse portfolios from localStorage', e);
     }
-    setLoading(false);
+    return [];
+  });
+  const loading = false;
+
+  const savePortfolio = useCallback(async (portfolio) => {
+    setPortfolios((prev) => {
+      const exists = prev.some((p) => p.id === portfolio.id);
+      const updated = exists
+        ? prev.map((p) => (p.id === portfolio.id ? portfolio : p))
+        : [...prev, portfolio];
+      const sorted = [...updated].sort((a, b) => (a.order || 0) - (b.order || 0));
+      try {
+        localStorage.setItem('portfolios', JSON.stringify(sorted));
+      } catch (e) {
+        console.error('Failed to save portfolios to localStorage', e);
+      }
+      return sorted;
+    });
   }, []);
 
-  // Add or update a portfolio
-  const savePortfolio = async (portfolio) => {
-    const exists = portfolios.some((p) => p.id === portfolio.id);
-    const updated = exists
-      ? portfolios.map((p) => (p.id === portfolio.id ? portfolio : p))
-      : [...portfolios, portfolio];
-    const sorted = updated.sort((a, b) => (a.order || 0) - (b.order || 0));
-    setPortfolios(sorted);
-    localStorage.setItem('portfolios', JSON.stringify(sorted));
-  };
+  const deletePortfolio = useCallback(async (id) => {
+    setPortfolios((prev) => {
+      const reindexed = prev
+        .filter((p) => p.id !== id)
+        .map((p, idx) => ({ ...p, order: idx }));
+      try {
+        localStorage.setItem('portfolios', JSON.stringify(reindexed));
+      } catch (e) {
+        console.error('Failed to delete portfolio from localStorage', e);
+      }
+      return reindexed;
+    });
+  }, []);
 
-  // Delete a portfolio
-  const deletePortfolio = async (id) => {
-    const filtered = portfolios.filter((p) => p.id !== id);
-    const reindexed = filtered.map((p, idx) => ({ ...p, order: idx }));
-    setPortfolios(reindexed);
-    localStorage.setItem('portfolios', JSON.stringify(reindexed));
-  };
-
-  // Reorder entire list
-  const reorderPortfolios = async (newOrder) => {
+  const reorderPortfolios = useCallback(async (newOrder) => {
     setPortfolios(newOrder);
-    localStorage.setItem('portfolios', JSON.stringify(newOrder));
-  };
+    try {
+      localStorage.setItem('portfolios', JSON.stringify(newOrder));
+    } catch (e) {
+      console.error('Failed to reorder portfolios in localStorage', e);
+    }
+  }, []);
 
   return {
     portfolios,

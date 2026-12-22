@@ -129,4 +129,6 @@ build/Release
 # Local Netlify folder
 .netlify
 *.json
+*.csv
 investment-dashboard-*.json
+google-credentials.json

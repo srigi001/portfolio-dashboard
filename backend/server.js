@@ -1,18 +1,103 @@
-// Updated server.js for Render deployment
+// Express backend for Google Sheets proxy & Monte Carlo simulations
 
 import express from 'express';
 import cors from 'cors';
+import rateLimit from 'express-rate-limit';
 import { google } from 'googleapis';
+import { createClient } from '@supabase/supabase-js';
+import { runMonteCarloSimulation } from './simulationEngine.js';
 
 const app = express();
-app.use(cors());
-app.use(express.json());
+
+// Restrict CORS to allowed origins (configurable via ALLOWED_ORIGINS env var)
+const allowedOrigins = (
+  process.env.ALLOWED_ORIGINS ||
+  'http://localhost:5173,http://localhost:4173,https://portfolio-prophet.netlify.app'
+)
+  .split(',')
+  .map((o) => o.trim())
+  .filter(Boolean);
+
+app.use(
+  cors({
+    origin(origin, callback) {
+      // Allow requests with no Origin header (health checks, server-to-server)
+      if (!origin || allowedOrigins.includes(origin)) {
+        return callback(null, true);
+      }
+      return callback(new Error('Not allowed by CORS'));
+    },
+  })
+);
+app.use(express.json({ limit: '100kb' }));
+
+// Rate limiters
+const simulateLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 60,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many simulation requests, please try again shortly.' },
+});
+
+const sheetsLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many Google Sheets requests, please try again shortly.' },
+});
+
+// Supabase client for JWT verification
+const supabaseUrl =
+  process.env.SUPABASE_URL ||
+  process.env.VITE_SUPABASE_URL ||
+  'https://swoxrmhukrhvssyynyzv.supabase.co';
+const supabaseAnonKey =
+  process.env.SUPABASE_ANON_KEY ||
+  process.env.VITE_SUPABASE_ANON_KEY ||
+  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InN3b3hybWh1a3JodnNzeXlueXp2Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NDcxNDgyMDUsImV4cCI6MjA2MjcyNDIwNX0.c4pPDmlRp40uZ2zi5rkuIVHBJrJ2Wz-jKX2d6c2qNAw';
+
+const supabase = createClient(supabaseUrl, supabaseAnonKey);
+
+const allowedSheetsEmails = (
+  process.env.ALLOWED_SHEETS_EMAILS || 'srigi001@gmail.com'
+)
+  .split(',')
+  .map((e) => e.trim().toLowerCase())
+  .filter(Boolean);
+
+async function requireSheetsAuth(req, res, next) {
+  const authHeader = req.headers.authorization || '';
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+
+  if (!token) {
+    return res.status(401).json({ error: 'Authentication required' });
+  }
+
+  try {
+    const { data, error } = await supabase.auth.getUser(token);
+    if (error || !data?.user) {
+      return res.status(401).json({ error: 'Invalid or expired session token' });
+    }
+
+    const userEmail = (data.user.email || '').toLowerCase();
+    if (allowedSheetsEmails.length > 0 && !allowedSheetsEmails.includes(userEmail)) {
+      return res.status(403).json({ error: 'Forbidden: unauthorized user' });
+    }
+
+    req.user = data.user;
+    return next();
+  } catch (err) {
+    console.error('Auth verification error:', err.message);
+    return res.status(401).json({ error: 'Authentication verification failed' });
+  }
+}
 
 // Google Sheets API setup with environment variable support
 let sheets = null;
 
 try {
-  // Try to use environment variables first (for Render deployment)
   if (process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL && process.env.GOOGLE_PRIVATE_KEY) {
     const auth = new google.auth.GoogleAuth({
       credentials: {
@@ -22,199 +107,82 @@ try {
       scopes: ['https://www.googleapis.com/auth/spreadsheets.readonly'],
     });
     sheets = google.sheets({ version: 'v4', auth });
-    console.log('✅ Google Sheets API initialized with environment variables');
+    console.log('Google Sheets API initialized with environment variables');
   } else {
-    // Fallback to key file (for local development)
     const auth = new google.auth.GoogleAuth({
       keyFile: './google-credentials.json',
       scopes: ['https://www.googleapis.com/auth/spreadsheets.readonly'],
     });
     sheets = google.sheets({ version: 'v4', auth });
-    console.log('✅ Google Sheets API initialized with key file');
+    console.log('Google Sheets API initialized with key file');
   }
 } catch (error) {
-  console.warn('⚠️ Google Sheets API not available:', error.message);
+  console.warn('Google Sheets API not available:', error.message);
   sheets = null;
 }
 
-// Google Sheets endpoint
-app.post('/api/google-sheets', async (req, res) => {
+// Health check
+app.get('/health', (_req, res) => {
+  res.json({ status: 'ok' });
+});
+
+// Authenticated Google Sheets endpoint
+app.post('/api/google-sheets', sheetsLimiter, requireSheetsAuth, async (req, res) => {
   try {
     if (!sheets) {
-      return res.status(500).json({ 
+      return res.status(500).json({
         error: 'Google Sheets API not configured',
-        details: 'Please set up Google service account credentials'
       });
     }
 
-    const { spreadsheetId, range = 'Sheet1!A:Z' } = req.body;
+    const { spreadsheetId, range = 'Sheet1!A:Z' } = req.body || {};
 
-    if (!spreadsheetId) {
-      return res.status(400).json({ error: 'Spreadsheet ID is required' });
+    if (!spreadsheetId || typeof spreadsheetId !== 'string' || !/^[a-zA-Z0-9-_]{10,100}$/.test(spreadsheetId.trim())) {
+      return res.status(400).json({ error: 'Valid Spreadsheet ID is required' });
     }
 
-    console.log(`📊 Fetching Google Sheets data: ${spreadsheetId}, range: ${range}`);
+    if (typeof range !== 'string' || range.length > 100) {
+      return res.status(400).json({ error: 'Invalid range parameter' });
+    }
 
     const response = await sheets.spreadsheets.values.get({
-      spreadsheetId,
+      spreadsheetId: spreadsheetId.trim(),
       range,
     });
 
     const rows = response.data.values || [];
-    console.log(`✅ Retrieved ${rows.length} rows from Google Sheets`);
 
-    res.json({
+    return res.json({
       success: true,
       rows,
-      spreadsheetId,
-      range
+      spreadsheetId: spreadsheetId.trim(),
+      range,
     });
-
   } catch (error) {
-    console.error('❌ Google Sheets API error:', error);
-    res.status(500).json({ 
+    console.error('Google Sheets API error:', error.message);
+    return res.status(500).json({
       error: 'Failed to fetch Google Sheets data',
-      details: error.message 
     });
   }
 });
 
-// Your existing simulation endpoint
-app.post('/api/simulate', (req, res) => {
-  console.log('🚀 Backend: Simulation request received');
+// Monte Carlo simulation endpoint
+app.post('/api/simulate', simulateLimiter, (req, res) => {
   try {
-    const { allocations, oneTimeDeposits, monthlyChanges, cycles = 15000, years = 15 } = req.body;
-
-    console.log('📊 Backend: Allocations received:', allocations);
-    console.log('📊 Backend: One-time deposits:', oneTimeDeposits);
-    console.log('📊 Backend: Monthly changes:', monthlyChanges);
-
-    if (!allocations.length) {
-      console.log('❌ Backend: No allocations provided');
-      return res.status(400).json({ error: 'No allocations provided' });
+    const result = runMonteCarloSimulation(req.body);
+    return res.json(result);
+  } catch (error) {
+    const statusCode = error.statusCode || 500;
+    if (statusCode >= 500) {
+      console.error('Simulation error:', error);
     }
-
-    // Determine simulation start date and total months
-    const allDates = [
-      ...oneTimeDeposits.map((d) => d.date),
-      ...monthlyChanges.map((d) => d.date),
-    ].sort();
-
-    const firstDepositDateStr = allDates.length > 0 ? allDates[0] : new Date().toISOString().slice(0, 10);
-    const firstDepositDate = new Date(firstDepositDateStr);
-    const totalMonths = years * 12;
-
-    const getMonthIndex = (dateStr) => {
-      const d = new Date(dateStr);
-      return (d.getFullYear() - firstDepositDate.getFullYear()) * 12 + (d.getMonth() - firstDepositDate.getMonth());
-    };
-
-    // Pre-process deposits into a deterministic monthly map
-    const monthlyDepositsMap = new Float64Array(totalMonths + 1).fill(0);
-    oneTimeDeposits.forEach(d => {
-      const idx = getMonthIndex(d.date);
-      if (idx >= 0 && idx <= totalMonths) monthlyDepositsMap[idx] += d.amount;
+    return res.status(statusCode).json({
+      error: statusCode < 500 ? error.message : 'Simulation error',
     });
-    monthlyChanges.forEach(d => {
-      const startIdx = getMonthIndex(d.date);
-      // Support optional endDate (stop date)
-      const endIdx = d.endDate ? getMonthIndex(d.endDate) : totalMonths;
-      
-      for (let i = Math.max(0, startIdx); i <= Math.min(totalMonths, endIdx); i++) {
-        monthlyDepositsMap[i] += d.amount;
-      }
-    });
-
-    // Calculate deterministic invested curve
-    const investedCurve = new Float64Array(totalMonths + 1);
-    let runningInvested = 0;
-    for (let t = 0; t <= totalMonths; t++) {
-      runningInvested += monthlyDepositsMap[t];
-      investedCurve[t] = runningInvested;
-    }
-
-    console.log('📊 Backend: Simulation parameters:', {
-      firstDepositDate: firstDepositDateStr,
-      totalMonths,
-      cycles,
-      years
-    });
-
-    const allPaths = [];
-    const dt = 1 / 12;
-
-    for (let i = 0; i < cycles; i++) {
-      const path = new Float64Array(totalMonths + 1);
-      let balance = 0;
-
-      for (let t = 0; t <= totalMonths; t++) {
-        // 1. Add deposits for this month
-        balance += monthlyDepositsMap[t];
-
-        if (t > 0 && balance > 0) {
-          // 2. Growth from previous month using Geometric Brownian Motion (Log-normal)
-          allocations.forEach((asset) => {
-            const r = asset.cagr;
-            const sigma = asset.volatility;
-            const weight = (asset.allocation / 100);
-            
-            // Simplified drift/diffusion for the blended weighted portfolio
-            const drift = (r - 0.5 * sigma * sigma) * dt;
-            const diffusion = sigma * Math.sqrt(dt) * randn_bm();
-            balance *= Math.exp((drift + diffusion) * weight);
-          });
-        }
-        path[t] = balance;
-      }
-      allPaths.push(path);
-    }
-
-    // Aggregate paths into percentiles
-    const aggregated = [];
-    for (let month = 0; month <= totalMonths; month++) {
-      const monthValues = allPaths.map((path) => path[month]).sort((a, b) => a - b);
-      const mean = monthValues.reduce((sum, v) => sum + v, 0) / monthValues.length;
-      
-      aggregated.push({
-        month,
-        mean: isNaN(mean) ? 0 : mean,
-        median: monthValues[Math.floor(cycles * 0.5)],
-        p10: monthValues[Math.floor(cycles * 0.1)],
-        p30: monthValues[Math.floor(cycles * 0.3)],
-        p70: monthValues[Math.floor(cycles * 0.7)],
-        p90: monthValues[Math.floor(cycles * 0.9)],
-      });
-    }
-
-    const result = {
-      simulationStartDate: firstDepositDateStr,
-      months: aggregated.map((r) => r.month),
-      mean: aggregated.map((r) => Math.round(r.mean)),
-      median: aggregated.map((r) => Math.round(r.median)),
-      percentile10: aggregated.map((r) => Math.round(r.p10)),
-      percentile30: aggregated.map((r) => Math.round(r.p30)),
-      percentile70: aggregated.map((r) => Math.round(r.p70)),
-      percentile90: aggregated.map((r) => Math.round(r.p90)),
-      invested: Array.from(investedCurve).map(v => Math.round(v))
-    };
-
-    console.log('✅ Backend: Simulation completed successfully');
-    res.json(result);
-  } catch (e) {
-    console.error('Simulation error:', e);
-    res.status(500).json({ error: 'Simulation error' });
   }
 });
-
-function randn_bm() {
-  let u = 0,
-    v = 0;
-  while (u === 0) u = Math.random();
-  while (v === 0) v = Math.random();
-  return Math.sqrt(-2.0 * Math.log(u)) * Math.cos(2.0 * Math.PI * v);
-}
 
 const port = process.env.PORT || 3001;
 app.listen(port, () => {
-  console.log(`✅ Server running on port ${port}`);
-}); 
+  console.log(`Server running on port ${port}`);
+});

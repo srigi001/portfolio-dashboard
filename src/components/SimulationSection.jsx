@@ -1,64 +1,28 @@
 import React, { useMemo } from 'react';
 import ReactECharts from 'echarts-for-react';
+import dayjs from 'dayjs';
 import { Card } from './ui/Card';
 import { Button } from './ui/Button';
 
-/**
- * Props:
- * - allocations: Array<{ allocation, cagrType, cagr5Y, cagr10Y, cagrBlended, volatility5Y, volatility10Y, volatilityBlended }>
- * - oneTimeDeposits: Array<{ id, amount, date }>
- * - monthlyChanges: Array<{ id, amount, date }>
- * - existingResult: {
- *     simulationStartDate: string,
- *     months: number[],
- *     median: number[],
- *     percentile10: number[],
- *     percentile90: number[]
- *   }
- * - isPension: boolean
- * - loading: boolean
- * - onRun: () => void
- */
 export default function SimulationSection({
-  allocations,
-  oneTimeDeposits,
-  monthlyChanges,
   existingResult,
   isPension,
   loading,
+  error,
   onRun,
 }) {
-  // Determine tax rate: pension=35%, otherwise 0%
   const taxRate = isPension ? 0.35 : 0;
 
-  // Pick the right metric
-  const pickCagr = (a) =>
-    a.cagrType === '10Y'
-      ? a.cagr10Y
-      : a.cagrType === 'Blended'
-      ? a.cagrBlended
-      : a.cagr5Y;
-  const pickVol = (a) =>
-    a.cagrType === '10Y'
-      ? a.volatility10Y
-      : a.cagrType === 'Blended'
-      ? a.volatilityBlended
-      : a.volatility5Y;
-
-  // Build chart option
   const option = useMemo(() => {
     if (!existingResult) return null;
-    const { simulationStartDate, months, median, percentile10, percentile90 } = existingResult;
+    const { simulationStartDate, months, median, percentile10, percentile90 } =
+      existingResult;
 
-    // Generate X-axis labels
-    const start = new Date(simulationStartDate);
-    const labels = months.map((m) => {
-      const d = new Date(start);
-      d.setMonth(d.getMonth() + m);
-      return d.toLocaleString('default', { month: 'short', year: 'numeric' });
-    });
+    const start = simulationStartDate
+      ? dayjs(simulationStartDate).startOf('month')
+      : dayjs().startOf('month');
 
-    // Define display order
+    const labels = months.map((m) => start.add(m, 'month').format('MMM YYYY'));
     const order = ['Median', '10th PCT', '90th PCT'];
 
     return {
@@ -70,11 +34,14 @@ export default function SimulationSection({
         { type: 'inside', start: 0, end: 100 },
       ],
       xAxis: { type: 'category', data: labels, axisPointer: { type: 'shadow' } },
-      yAxis: { type: 'value', axisLabel: { formatter: (v) => `₪${v.toLocaleString()}` } },
+      yAxis: {
+        type: 'value',
+        axisLabel: { formatter: (v) => `₪${v.toLocaleString()}` },
+      },
       tooltip: {
         trigger: 'axis',
         formatter: (params) => {
-          const idx = params[0].dataIndex;
+          const idx = params[0]?.dataIndex ?? 0;
           const offset = months[idx];
           const yrs = Math.floor(offset / 12);
           const mos = offset % 12;
@@ -107,7 +74,7 @@ export default function SimulationSection({
         { name: '90th PCT', data: percentile90, type: 'line', showSymbol: true },
       ],
     };
-  }, [existingResult, isPension]);
+  }, [existingResult, taxRate]);
 
   return (
     <Card>
@@ -115,6 +82,11 @@ export default function SimulationSection({
       <Button onClick={onRun} disabled={loading}>
         {loading ? 'Running...' : 'Run Simulation'}
       </Button>
+      {error && (
+        <div className="mt-3 p-3 bg-red-50 border border-red-200 text-red-700 text-sm rounded">
+          {error}
+        </div>
+      )}
       {option && <ReactECharts option={option} style={{ height: '400px' }} />}
     </Card>
   );
