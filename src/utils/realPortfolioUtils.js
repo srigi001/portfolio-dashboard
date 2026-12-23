@@ -135,6 +135,64 @@ export function calculateAssetPostTaxValue(asset, grossValue, sim, monthIndex) {
 }
 
 /**
+ * Resolve all monthly and one-time deposits affecting a given asset symbol.
+ * Supports both portfolio-keyed deposits (split proportionally across assets in that portfolio)
+ * and any legacy symbol-keyed deposits for backward compatibility.
+ */
+export function getEffectiveDepositsForAsset({
+  symbol,
+  portfoliosData = [],
+  monthlyDepositsMap = {},
+  oneTimeDepositsMap = {},
+}) {
+  const effectiveMonthly = [];
+  const effectiveOneTime = [];
+
+  // 1. Legacy symbol-keyed deposits (if any still exist in saved metadata)
+  if (Array.isArray(monthlyDepositsMap[symbol])) {
+    effectiveMonthly.push(...monthlyDepositsMap[symbol]);
+  }
+  if (oneTimeDepositsMap[symbol]?.date && oneTimeDepositsMap[symbol]?.amount > 0) {
+    effectiveOneTime.push(oneTimeDepositsMap[symbol]);
+  }
+
+  // 2. Portfolio-keyed deposits distributed proportionally by asset weight within each portfolio
+  for (const port of portfoliosData) {
+    const assetInPort = port.assetsMap?.[symbol];
+    if (!assetInPort || port.currentValue <= 0) continue;
+
+    // Avoid double-counting if a portfolio happens to share the exact same name as the ticker
+    if (port.name === symbol) continue;
+
+    const weight = assetInPort.currentValue / port.currentValue;
+    if (weight <= 0) continue;
+
+    const portMonthly = monthlyDepositsMap[port.name];
+    if (Array.isArray(portMonthly)) {
+      for (const d of portMonthly) {
+        effectiveMonthly.push({
+          ...d,
+          amount: Math.round(d.amount * weight * 100) / 100,
+        });
+      }
+    }
+
+    const portOneTime = oneTimeDepositsMap[port.name];
+    if (portOneTime?.date && portOneTime?.amount > 0) {
+      effectiveOneTime.push({
+        ...portOneTime,
+        amount: Math.round(portOneTime.amount * weight * 100) / 100,
+      });
+    }
+  }
+
+  return {
+    monthlyDepositsList: effectiveMonthly,
+    oneTimeDepositsList: effectiveOneTime,
+  };
+}
+
+/**
  * Unified simulation payload builder shared by simulateAllAssets and reSimulateAsset.
  * Always normalizes dates to YYYY-MM-01 and clamps past monthly deposits to currentMonthStart.
  */
@@ -143,6 +201,7 @@ export function buildAssetSimulationPayload({
   cagrType = '5Y',
   monthlyDepositsList = [],
   oneTimeDeposit = null,
+  oneTimeDepositsList = null,
   currentMonthStart = getCurrentMonthStart(),
   years = 15,
   cycles = 15000,
@@ -189,13 +248,21 @@ export function buildAssetSimulationPayload({
     },
   ];
 
-  if (oneTimeDeposit && oneTimeDeposit.date && oneTimeDeposit.amount > 0) {
-    const normalizedDate = normalizeToMonthStart(oneTimeDeposit.date);
-    if (normalizedDate && normalizedDate >= currentMonthStart) {
-      oneTimeDepositsArray.push({
-        date: normalizedDate,
-        amount: oneTimeDeposit.amount,
-      });
+  const userOneTimes = Array.isArray(oneTimeDepositsList)
+    ? oneTimeDepositsList
+    : oneTimeDeposit
+    ? [oneTimeDeposit]
+    : [];
+
+  for (const dep of userOneTimes) {
+    if (dep && dep.date && dep.amount > 0) {
+      const normalizedDate = normalizeToMonthStart(dep.date);
+      if (normalizedDate && normalizedDate >= currentMonthStart) {
+        oneTimeDepositsArray.push({
+          date: normalizedDate,
+          amount: dep.amount,
+        });
+      }
     }
   }
 

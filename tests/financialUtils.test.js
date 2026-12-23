@@ -3,6 +3,7 @@ import { calculateCAGR, calculateVolatility } from '../src/utils/calcMetrics';
 import { parsePortfolioData, parseNumericCell } from '../src/utils/googleSheets';
 import {
   calculateAssetPostTaxValue,
+  getEffectiveDepositsForAsset,
   buildAssetSimulationPayload,
   calculateHistoricalPortfolioValue,
 } from '../src/utils/realPortfolioUtils';
@@ -123,5 +124,51 @@ describe('realPortfolioUtils', () => {
       { date: '2025-01-03', value: 600 },
     ]);
     expect(res.mostRecentPurchaseDate).toBe('2025-01-03');
+  });
+
+  it('distributes portfolio-level deposits proportionally across assets in that portfolio', () => {
+    const portfoliosData = [
+      {
+        name: 'Joint',
+        currentValue: 10000,
+        assetsMap: {
+          QQQ: { symbol: 'QQQ', currentValue: 6000 },
+          QTUM: { symbol: 'QTUM', currentValue: 4000 },
+        },
+      },
+      {
+        name: 'Pension',
+        currentValue: 5000,
+        assetsMap: {
+          QQQ: { symbol: 'QQQ', currentValue: 5000 },
+        },
+      },
+    ];
+
+    const monthlyDepositsMap = {
+      Joint: [{ id: '1', date: '2027-01-01', endDate: null, amount: 1000 }],
+      Pension: [{ id: '2', date: '2027-01-01', endDate: null, amount: 500 }],
+    };
+    const oneTimeDepositsMap = {
+      Joint: { date: '2027-06-01', amount: 2000 },
+    };
+
+    const qqq = getEffectiveDepositsForAsset({
+      symbol: 'QQQ',
+      portfoliosData,
+      monthlyDepositsMap,
+      oneTimeDepositsMap,
+    });
+    expect(qqq.monthlyDepositsList.map((d) => d.amount)).toEqual([600, 500]);
+    expect(qqq.oneTimeDepositsList).toEqual([{ date: '2027-06-01', amount: 1200 }]);
+
+    const qtum = getEffectiveDepositsForAsset({
+      symbol: 'QTUM',
+      portfoliosData,
+      monthlyDepositsMap,
+      oneTimeDepositsMap,
+    });
+    expect(qtum.monthlyDepositsList.map((d) => d.amount)).toEqual([400]);
+    expect(qtum.oneTimeDepositsList).toEqual([{ date: '2027-06-01', amount: 800 }]);
   });
 });

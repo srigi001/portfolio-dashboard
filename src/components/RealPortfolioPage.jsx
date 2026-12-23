@@ -9,6 +9,7 @@ import {
   safeJsonParse,
   safeStorageSet,
   calculateAssetPostTaxValue,
+  getEffectiveDepositsForAsset,
   buildAssetSimulationPayload,
   calculateHistoricalPortfolioValue,
   buildCombinedSimulationOption,
@@ -334,20 +335,100 @@ export default function RealPortfolioPage({ user }) {
     [ilsExchangeRate, gbpExchangeRate]
   );
 
+  const computePortfoliosFromAssets = useCallback(
+    (assetsList) => {
+      if (!assetsList?.length) return [];
+      const portMap = {};
+
+      assetsList.forEach((asset) => {
+        (asset.purchases || []).forEach((purchase) => {
+          const portName = purchase.portfolio || 'Default';
+          if (!portMap[portName]) {
+            portMap[portName] = {
+              name: portName,
+              totalInvested: 0,
+              currentValue: 0,
+              assetsMap: {},
+              allPurchases: [],
+            };
+          }
+
+          if (!portMap[portName].assetsMap[asset.symbol]) {
+            portMap[portName].assetsMap[asset.symbol] = {
+              symbol: asset.symbol,
+              currency: asset.currency,
+              shares: 0,
+              invested: 0,
+              currentValue: 0,
+              purchases: [],
+            };
+          }
+
+          const currentPriceNative = asset.currentPrice || 0;
+          const currentPriceUSD =
+            asset.currentPriceUSD !== undefined
+              ? asset.currentPriceUSD
+              : currentPriceNative * getUsdRate(asset.currency);
+
+          const effectivePriceUSD = currentPriceUSD || purchase.priceUSD;
+          const purchaseCurrentValue = effectivePriceUSD * purchase.shares;
+
+          const purchaseWithAsset = {
+            ...purchase,
+            assetSymbol: asset.symbol,
+            currentValue: purchaseCurrentValue,
+            effectivePriceUSD,
+          };
+
+          portMap[portName].allPurchases.push(purchaseWithAsset);
+          portMap[portName].assetsMap[asset.symbol].purchases.push(purchaseWithAsset);
+          portMap[portName].assetsMap[asset.symbol].shares += purchase.shares;
+          portMap[portName].assetsMap[asset.symbol].invested += purchase.totalUSD;
+          portMap[portName].assetsMap[asset.symbol].currentValue += purchaseCurrentValue;
+
+          portMap[portName].totalInvested += purchase.totalUSD;
+          portMap[portName].currentValue += purchaseCurrentValue;
+        });
+      });
+
+      Object.values(portMap).forEach((port) => {
+        port.allPurchases.sort((a, b) => new Date(a.date) - new Date(b.date));
+      });
+
+      return Object.values(portMap).sort((a, b) => b.currentValue - a.currentValue);
+    },
+    [getUsdRate]
+  );
+
+  const portfoliosData = useMemo(
+    () => computePortfoliosFromAssets(realPortfolioData?.assets),
+    [realPortfolioData, computePortfoliosFromAssets]
+  );
+
   const simulateAllAssets = useCallback(
     async (assets) => {
       setIsSimulatingAll(true);
       let allSimulations = {};
+      const ports = computePortfoliosFromAssets(assets);
 
-      const items = assets.map((asset) => ({
-        key: asset.symbol,
-        payload: buildAssetSimulationPayload({
-          asset,
-          cagrType: cagrTypes[asset.symbol] || '5Y',
-          monthlyDepositsList: monthlyDeposits[asset.symbol] || [],
-          oneTimeDeposit: oneTimeDeposits[asset.symbol] || null,
-        }),
-      }));
+      const items = assets.map((asset) => {
+        const { monthlyDepositsList, oneTimeDepositsList } =
+          getEffectiveDepositsForAsset({
+            symbol: asset.symbol,
+            portfoliosData: ports,
+            monthlyDepositsMap: monthlyDeposits,
+            oneTimeDepositsMap: oneTimeDeposits,
+          });
+        return {
+          key: asset.symbol,
+          payload: buildAssetSimulationPayload({
+            asset,
+            cagrType: cagrTypes[asset.symbol] || '5Y',
+            monthlyDepositsList,
+            oneTimeDepositsList,
+          }),
+        };
+      });
 
       let batchSucceeded = false;
       try {
@@ -393,30 +474,32 @@ export default function RealPortfolioPage({ user }) {
       updateSelectedAssets(autoSelected);
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [cagrTypes, monthlyDeposits, oneTimeDeposits]
+    [cagrTypes, monthlyDeposits, oneTimeDeposits, computePortfoliosFromAssets]
   );
 
   const reSimulateAsset = async (
     asset,
-    newCagrType,
-    currentMonthlyDeposits = null,
-    currentOneTimeDeposit = null
+    newCagrType = null,
+    overrideMonthlyMap = null,
+    overrideOneTimeMap = null
   ) => {
     if (reSimulatingAssets.has(asset.symbol)) return;
     setReSimulatingAssets((prev) => new Set(prev).add(asset.symbol));
 
     try {
+      const { monthlyDepositsList, oneTimeDepositsList } =
+        getEffectiveDepositsForAsset({
+          symbol: asset.symbol,
+          portfoliosData,
+          monthlyDepositsMap: overrideMonthlyMap ?? monthlyDeposits,
+          oneTimeDepositsMap: overrideOneTimeMap ?? oneTimeDeposits,
+        });
+
       const payload = buildAssetSimulationPayload({
         asset,
         cagrType: newCagrType || cagrTypes[asset.symbol] || '5Y',
-        monthlyDepositsList:
-          currentMonthlyDeposits !== null
-            ? currentMonthlyDeposits
-            : monthlyDeposits[asset.symbol] || [],
-        oneTimeDeposit:
-          currentOneTimeDeposit !== null
-            ? currentOneTimeDeposit
-            : oneTimeDeposits[asset.symbol] || null,
+        monthlyDepositsList,
+        oneTimeDepositsList,
       });
 
       const response = await fetch(`${BACKEND_API_BASE}/api/simulate`, {
@@ -445,6 +528,22 @@ export default function RealPortfolioPage({ user }) {
         return next;
       });
     }
+  };
+
+  const reSimulatePortfolioAssets = async (
+    port,
+    overrideMonthlyMap = null,
+    overrideOneTimeMap = null
+  ) => {
+    const symbols = Object.keys(port.assetsMap || {});
+    const affectedAssets = (realPortfolioData?.assets || []).filter((a) =>
+      symbols.includes(a.symbol)
+    );
+    await Promise.all(
+      affectedAssets.map((asset) =>
+        reSimulateAsset(asset, null, overrideMonthlyMap, overrideOneTimeMap)
+      )
+    );
   };
 
   const syncGoogleSheets = async () => {
@@ -727,70 +826,6 @@ export default function RealPortfolioPage({ user }) {
       }),
     [combinedSimulation, historicalResult, ilsExchangeRate]
   );
-
-  // Memoized portfolio breakdown
-  const portfoliosData = useMemo(() => {
-    if (!realPortfolioData?.assets) return [];
-
-    const portMap = {};
-
-    realPortfolioData.assets.forEach((asset) => {
-      asset.purchases.forEach((purchase) => {
-        const portName = purchase.portfolio || 'Default';
-        if (!portMap[portName]) {
-          portMap[portName] = {
-            name: portName,
-            totalInvested: 0,
-            currentValue: 0,
-            assetsMap: {},
-            allPurchases: [],
-          };
-        }
-
-        if (!portMap[portName].assetsMap[asset.symbol]) {
-          portMap[portName].assetsMap[asset.symbol] = {
-            symbol: asset.symbol,
-            currency: asset.currency,
-            shares: 0,
-            invested: 0,
-            currentValue: 0,
-            purchases: [],
-          };
-        }
-
-        const currentPriceNative = asset.currentPrice || 0;
-        const currentPriceUSD =
-          asset.currentPriceUSD !== undefined
-            ? asset.currentPriceUSD
-            : currentPriceNative * getUsdRate(asset.currency);
-
-        const effectivePriceUSD = currentPriceUSD || purchase.priceUSD;
-        const purchaseCurrentValue = effectivePriceUSD * purchase.shares;
-
-        const purchaseWithAsset = {
-          ...purchase,
-          assetSymbol: asset.symbol,
-          currentValue: purchaseCurrentValue,
-          effectivePriceUSD,
-        };
-
-        portMap[portName].allPurchases.push(purchaseWithAsset);
-        portMap[portName].assetsMap[asset.symbol].purchases.push(purchaseWithAsset);
-        portMap[portName].assetsMap[asset.symbol].shares += purchase.shares;
-        portMap[portName].assetsMap[asset.symbol].invested += purchase.totalUSD;
-        portMap[portName].assetsMap[asset.symbol].currentValue += purchaseCurrentValue;
-
-        portMap[portName].totalInvested += purchase.totalUSD;
-        portMap[portName].currentValue += purchaseCurrentValue;
-      });
-    });
-
-    Object.values(portMap).forEach((port) => {
-      port.allPurchases.sort((a, b) => new Date(a.date) - new Date(b.date));
-    });
-
-    return Object.values(portMap).sort((a, b) => b.currentValue - a.currentValue);
-  }, [realPortfolioData, getUsdRate]);
 
   const portfolioPieOption = useMemo(
     () =>
@@ -1211,6 +1246,65 @@ export default function RealPortfolioPage({ user }) {
                     </div>
                   </div>
 
+                  {/* Portfolio-level Future Deposits */}
+                  <div className="border-b border-slate-200 bg-white">
+                    {Object.keys(port.assetsMap || {}).length > 1 && (
+                      <div className="px-4 pt-3 text-xs text-slate-500">
+                        Deposits added here are distributed proportionally across this portfolio&apos;s{' '}
+                        {Object.keys(port.assetsMap).length} assets when running simulations.
+                      </div>
+                    )}
+                    <OneTimeDepositInput
+                      key={`${port.name}-${oneTimeDeposits[port.name]?.date || 'none'}-${oneTimeDeposits[port.name]?.amount || 0}`}
+                      oneTimeDeposit={oneTimeDeposits[port.name] || null}
+                      formatCurrency={formatCurrency}
+                      onSet={(deposit) => {
+                        const nextOneTime = {
+                          ...oneTimeDeposits,
+                          [port.name]: deposit,
+                        };
+                        updateOneTimeDeposits(nextOneTime);
+                        reSimulatePortfolioAssets(port, monthlyDeposits, nextOneTime);
+                      }}
+                      onRemove={() => {
+                        const nextOneTime = { ...oneTimeDeposits };
+                        delete nextOneTime[port.name];
+                        updateOneTimeDeposits(nextOneTime);
+                        reSimulatePortfolioAssets(port, monthlyDeposits, nextOneTime);
+                      }}
+                    />
+
+                    <MonthlyDepositInput
+                      monthlyDeposits={monthlyDeposits[port.name] || []}
+                      formatCurrency={formatCurrency}
+                      onAdd={(deposit) => {
+                        const updatedDeposits = [
+                          ...(monthlyDeposits[port.name] || []),
+                          deposit,
+                        ];
+                        const nextMonthly = {
+                          ...monthlyDeposits,
+                          [port.name]: updatedDeposits,
+                        };
+                        updateMonthlyDeposits(nextMonthly);
+                        reSimulatePortfolioAssets(port, nextMonthly, oneTimeDeposits);
+                      }}
+                      onRemove={(depositId) => {
+                        const updatedDeposits = (monthlyDeposits[port.name] || []).filter(
+                          (d) => d.id !== depositId
+                        );
+                        const nextMonthly = { ...monthlyDeposits };
+                        if (updatedDeposits.length > 0) {
+                          nextMonthly[port.name] = updatedDeposits;
+                        } else {
+                          delete nextMonthly[port.name];
+                        }
+                        updateMonthlyDeposits(nextMonthly);
+                        reSimulatePortfolioAssets(port, nextMonthly, oneTimeDeposits);
+                      }}
+                    />
+                  </div>
+
                   <div className="p-5">
                     {portfolioViewMode === 'flat' ? (
                       <div className="overflow-x-auto border border-slate-200 rounded-lg">
@@ -1390,12 +1484,7 @@ export default function RealPortfolioPage({ user }) {
                                 ...cagrTypes,
                                 [asset.symbol]: newCagrType,
                               });
-                              reSimulateAsset(
-                                asset,
-                                newCagrType,
-                                monthlyDeposits[asset.symbol] || [],
-                                oneTimeDeposits[asset.symbol] || null
-                              );
+                              reSimulateAsset(asset, newCagrType);
                             }}
                             disabled={reSimulatingAssets.has(asset.symbol)}
                             className="text-sm border border-gray-300 rounded px-2 py-1 disabled:opacity-50"
@@ -1414,74 +1503,6 @@ export default function RealPortfolioPage({ user }) {
                       </div>
                     </div>
                   </div>
-
-                  <OneTimeDepositInput
-                    key={`${asset.symbol}-${oneTimeDeposits[asset.symbol]?.date || 'none'}-${oneTimeDeposits[asset.symbol]?.amount || 0}`}
-                    oneTimeDeposit={oneTimeDeposits[asset.symbol] || null}
-                    formatCurrency={formatCurrency}
-                    onSet={(deposit) => {
-                      updateOneTimeDeposits({
-                        ...oneTimeDeposits,
-                        [asset.symbol]: deposit,
-                      });
-                      reSimulateAsset(
-                        asset,
-                        cagrTypes[asset.symbol] || '5Y',
-                        monthlyDeposits[asset.symbol] || [],
-                        deposit
-                      );
-                    }}
-                    onRemove={() => {
-                      const updated = { ...oneTimeDeposits };
-                      delete updated[asset.symbol];
-                      updateOneTimeDeposits(updated);
-                      reSimulateAsset(
-                        asset,
-                        cagrTypes[asset.symbol] || '5Y',
-                        monthlyDeposits[asset.symbol] || [],
-                        null
-                      );
-                    }}
-                  />
-
-                  <MonthlyDepositInput
-                    monthlyDeposits={monthlyDeposits[asset.symbol] || []}
-                    formatCurrency={formatCurrency}
-                    onAdd={(deposit) => {
-                      const updatedDeposits = [
-                        ...(monthlyDeposits[asset.symbol] || []),
-                        deposit,
-                      ];
-                      updateMonthlyDeposits({
-                        ...monthlyDeposits,
-                        [asset.symbol]: updatedDeposits,
-                      });
-                      reSimulateAsset(
-                        asset,
-                        cagrTypes[asset.symbol] || '5Y',
-                        updatedDeposits,
-                        oneTimeDeposits[asset.symbol] || null
-                      );
-                    }}
-                    onRemove={(depositId) => {
-                      const updatedDeposits = (monthlyDeposits[asset.symbol] || []).filter(
-                        (d) => d.id !== depositId
-                      );
-                      const updated = { ...monthlyDeposits };
-                      if (updatedDeposits.length > 0) {
-                        updated[asset.symbol] = updatedDeposits;
-                      } else {
-                        delete updated[asset.symbol];
-                      }
-                      updateMonthlyDeposits(updated);
-                      reSimulateAsset(
-                        asset,
-                        cagrTypes[asset.symbol] || '5Y',
-                        updatedDeposits,
-                        oneTimeDeposits[asset.symbol] || null
-                      );
-                    }}
-                  />
 
                   {/* Purchase History Table */}
                   <div className="p-4">
